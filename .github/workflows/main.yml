@@ -1,0 +1,54 @@
+name: Compilar APK con Buildozer
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip openjdk-17-jdk \
+            autoconf libtool pkg-config zlib1g-dev libncurses-dev \
+            libtinfo6 cmake libffi-dev libssl-dev automake \
+            build-essential ccache libltdl-dev
+
+      - name: Instalar Buildozer
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          pip install buildozer "cython==0.29.36"
+
+      - name: Compilar APK
+        run: |
+          test -f buildozer.spec || { echo "Falta buildozer.spec"; exit 1; }
+
+          sed -i '/^#\? *android\.accept_sdk_license *=/d; /^#\? *android\.skip_update *=/d; /^#\? *p4a\.branch *=/d' buildozer.spec
+          sed -i '/^\[app\]/a android.accept_sdk_license = True\np4a.branch = v2024.01.21' buildozer.spec
+
+          buildozer android update || true
+
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          API=$(sed -n 's/^android\.api *= *\([0-9]*\).*/\1/p' buildozer.spec)
+          API=${API:-31}
+          yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" \
+            "platform-tools" "build-tools;34.0.0" "platforms;android-$API" || true
+          test -x "$SDK/build-tools/34.0.0/aidl" || { echo "No se instaló build-tools"; exit 1; }
+
+          sed -i '/^\[app\]/a android.skip_update = True' buildozer.spec
+          buildozer -v android debug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-apk
+          path: bin/*.apk
+          if-no-files-found: error
